@@ -42,27 +42,125 @@ class ExtractionResult:
 _QUESTION_DISCURSIVE_RE = re.compile(r"^\s*quest[ãa]o\s+discursiva\s+\d+\b", re.IGNORECASE)
 _QUESTION_OBJECTIVE_RE = re.compile(r"^\s*quest[ãa]o\s+(\d+)\b", re.IGNORECASE)
 _PERCEPTION_SURVEY_RE = re.compile(r"question[áa]rio\s+de\s+percep[çc][ãa]o", re.IGNORECASE)
+_AREA_LIVRE_RE = re.compile(r"^\s*[áa]rea\s+livre\s*$", re.IGNORECASE)
 _NOISE_LINE_RE = re.compile(
     r"^\s*(?:[áa]rea\s+livre|rascunho|logo|\d+\s+mat[ée]ria|\*[A-Z0-9]+\*)\s*$",
+    re.IGNORECASE,
+)
+_HARD_BREAK_PREFIX_RE = re.compile(
+    r"^\s*(?:I{1,3}V?\.|V\.|PORQUE\b|TEXTO\s+\d+|Dispon[íi]vel\s+em:|Acesso\s+em:|Fonte:|Adaptado|\(?[A-E]\)?[\.\)\t])",
     re.IGNORECASE,
 )
 _ALT_STRICT_RE = re.compile(r"^\s*(?:\(([A-E])\)|([A-E])[\.\)]|([A-E])\t|([A-E])\s{2,})\s*(.*)$")
 _ALT_STANDALONE_RE = re.compile(r"^\s*\(?([A-E])\)?\s*$")
 _ALT_LOOSE_RE = re.compile(r"^\s*([A-E])\s+(.+)$")
 
+_MONO_FONT_KEYWORDS = ("cour", "mono", "consol", "code", "lucon", "fixed", "inconsol")
 
-def _normalize_text(text: str) -> str:
-    text = text.replace("\ufb01", "fi").replace("\ufb02", "fl").replace("\u00a0", " ")
-    # Remove excessive trailing spaces per line while preserving tabs for alternative detection
-    lines = [line.rstrip() for line in text.splitlines()]
-    return "\n".join(lines)
+
+def _is_mono_font(font_name: str) -> bool:
+    low = font_name.lower()
+    return any(k in low for k in _MONO_FONT_KEYWORDS)
+
+
+def _normalize_span_text(text: str) -> str:
+    return text.replace("\ufb01", "fi").replace("\ufb02", "fl").replace("\u00a0", " ")
+
+
+def _extract_formatted_block(block_dict: dict) -> tuple[str, bool]:
+    """
+    Reconstructs a PyMuPDF text block dict into clean text, detecting monospace code lines
+    and preserving indentation for code while joining soft-wrapped prose lines.
+    Returns (formatted_text, is_code_block).
+    """
+    lines_info: list[tuple[str, float, bool]] = []  # (text, x0, is_mono)
+
+    for line in block_dict.get("lines", []):
+        spans = line.get("spans", [])
+        if not spans:
+            continue
+
+        parts: list[str] = []
+        mono_chars = 0
+        total_chars = 0
+        line_x0 = float(line["bbox"][0])
+
+        for span in spans:
+            raw = _normalize_span_text(span.get("text", ""))
+            if not raw:
+                continue
+            parts.append(raw)
+            non_ws = sum(1 for ch in raw if not ch.isspace())
+            total_chars += non_ws
+            if _is_mono_font(span.get("font", "")):
+                mono_chars += non_ws
+
+        line_text = "".join(parts).rstrip()
+        if not line_text.strip():
+            continue
+
+        is_mono = total_chars > 0 and (mono_chars / total_chars) >= 0.6
+        lines_info.append((line_text, line_x0, is_mono))
+
+    if not lines_info:
+        return "", False
+
+    mono_line_count = sum(1 for _t, _x, m in lines_info if m)
+    has_alt_markers = any(_parse_alternative_line(t)[2] == 2 for t, _x, _m in lines_info)
+    is_code_block = not has_alt_markers and mono_line_count >= max(1, len(lines_info) * 0.6)
+
+    if is_code_block:
+        min_x = min(x for _t, x, _m in lines_info)
+        code_lines: list[str] = []
+        for text, x0, _m in lines_info:
+            indent_spaces = max(0, int(round((x0 - min_x) / 5.5)))
+            cleaned_line = text.replace("\t", "    ").lstrip()
+            code_lines.append((" " * indent_spaces) + cleaned_line)
+        return "\n".join(code_lines), True
+
+    # Prose block: join soft-wrapped lines while preserving hard breaks & alternative prefixes
+    out_lines: list[str] = []
+    for text, _x0, is_mono in lines_info:
+        is_alt_line = _parse_alternative_line(text)[0] is not None
+        if is_mono and not is_alt_line:
+            out_lines.append(f"`{text.strip()}`")
+            continue
+
+        if not out_lines:
+            out_lines.append(text)
+            continue
+
+        prev = out_lines[-1]
+        prev_is_heading = bool(
+            _QUESTION_OBJECTIVE_RE.match(prev)
+            or _QUESTION_DISCURSIVE_RE.match(prev)
+            or _PERCEPTION_SURVEY_RE.search(prev)
+        )
+
+        if prev_is_heading or is_alt_line or _HARD_BREAK_PREFIX_RE.match(text):
+            out_lines.append(text)
+        elif prev.endswith("-") and len(prev) >= 2 and prev[-2].isalpha() and text[0].islower():
+            # Rejoin hyphenated word wrap
+            out_lines[-1] = prev[:-1] + text.lstrip()
+        else:
+            out_lines[-1] = prev.rstrip() + " " + text.lstrip()
+
+    return "\n".join(out_lines), False
 
 
 def _clean_final_text(text: str) -> str:
-    text = text.replace("\t", " ")
-    text = re.sub(r"[ ]{2,}", " ", text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    return text.strip()
+    # Preserve fenced code blocks untouched while cleaning prose outside them
+    parts = re.split(r"(```[\s\S]*?```)", text)
+    cleaned_parts: list[str] = []
+    for idx, part in enumerate(parts):
+        if idx % 2 == 1:
+            cleaned_parts.append(part.strip())
+        else:
+            p = part.replace("\t", " ")
+            p = re.sub(r"[ ]{2,}", " ", p)
+            p = re.sub(r"\n{3,}", "\n\n", p)
+            cleaned_parts.append(p.strip())
+    return "\n\n".join(p for p in cleaned_parts if p).strip()
 
 
 def _parse_alternative_line(line: str) -> tuple[str | None, str, int]:
@@ -88,19 +186,48 @@ def _parse_alternative_line(line: str) -> tuple[str | None, str, int]:
     return None, "", 0
 
 
-def _split_statement_and_options(raw_text: str) -> tuple[str, dict[str, str], bool, str | None]:
-    raw_lines = [line for line in raw_text.splitlines() if line.strip() and not _NOISE_LINE_RE.match(line)]
-    if not raw_lines:
+def _join_chunks_with_code_fences(chunks: list[tuple[str, bool]]) -> str:
+    """Joins (text, is_code) chunks, grouping consecutive code chunks inside ``` fences."""
+    out: list[str] = []
+    code_buf: list[str] = []
+
+    def flush_code():
+        if code_buf:
+            out.append("```\n" + "\n".join(code_buf) + "\n```")
+            code_buf.clear()
+
+    for text, is_code in chunks:
+        if not text.strip():
+            continue
+        if is_code:
+            code_buf.append(text)
+        else:
+            flush_code()
+            out.append(text)
+
+    flush_code()
+    return "\n\n".join(out)
+
+
+def _split_statement_and_options(chunks: list[tuple[str, bool]]) -> tuple[str, dict[str, str], bool, str | None]:
+    joined = _join_chunks_with_code_fences(chunks)
+    raw_lines = [line for line in joined.splitlines() if not _NOISE_LINE_RE.match(line)]
+    if not any(line.strip() for line in raw_lines):
         return "", {k: "" for k in "ABCDE"}, True, "Texto da questão vazio após extração."
 
+    # Track whether each line is inside a fenced code block so code lines aren't mistaken for options
+    in_fence = False
     candidates: dict[str, list[tuple[int, str, int]]] = {k: [] for k in "ABCDE"}
     for idx, line in enumerate(raw_lines):
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence or not line.strip():
+            continue
         letter, rest, conf = _parse_alternative_line(line)
         if letter:
             candidates[letter].append((idx, rest, conf))
 
-    # Search for the best strictly increasing sequence A < B < C < D < E
-    # Prefer higher total confidence, and on ties prefer the sequence closest to the end (avoids 'A respeito...' in stem)
     best_seq: tuple[tuple[int, str, int], ...] | None = None
     best_score: tuple[int, int] = (-1, -1)
 
@@ -118,7 +245,6 @@ def _split_statement_and_options(raw_text: str) -> tuple[str, dict[str, str], bo
                         if e[0] <= d[0]:
                             continue
                         total_conf = a[2] + b[2] + c[2] + d[2] + e[2]
-                        # Prefer higher confidence, then later A index (closest to options block)
                         score = (total_conf, a[0])
                         if score > best_score:
                             best_score = score
@@ -169,7 +295,6 @@ def _extract_image_bytes(doc: fitz.Document, xref: int) -> tuple[bytes, str] | N
     if ext in {"png", "jpg", "jpeg", "webp"}:
         return info["image"], "jpg" if ext == "jpeg" else ext
 
-    # Convert uncommon/CMYK formats to PNG via Pixmap
     try:
         pix = fitz.Pixmap(doc, xref)
         if pix.n - pix.alpha >= 4:
@@ -179,10 +304,16 @@ def _extract_image_bytes(doc: fitz.Document, xref: int) -> tuple[bytes, str] | N
         return None
 
 
+def _rect_contains_center(container: fitz.Rect, inner: fitz.Rect) -> bool:
+    cx = (inner.x0 + inner.x1) / 2.0
+    cy = (inner.y0 + inner.y1) / 2.0
+    return container.x0 <= cx <= container.x1 and container.y0 <= cy <= container.y1
+
+
 def extract_exam_from_pdf(pdf_bytes: bytes) -> ExtractionResult:
     """
     Validates that pdf_bytes is a text-selectable PDF and extracts objective ENADE questions
-    (statement, options A-E, and embedded images).
+    (formatted Markdown statement, options A-E, embedded images, and cropped vector tables/diagrams).
     """
     t0 = time.perf_counter()
 
@@ -199,34 +330,112 @@ def extract_exam_from_pdf(pdf_bytes: bytes) -> ExtractionResult:
         if page_count == 0:
             raise InvalidPDFError("O arquivo PDF não possui páginas.")
 
-        # 1. Validate selectable text layer (PB03)
+        # 1. Validate selectable text layer (PB03) and gather structured blocks + vector clusters
         total_alnum = 0
         pages_with_text = 0
-        # Each entry: (width, height, ordered_blocks) where block = (x0, y0, x1, y1, text, col)
-        page_blocks: list[tuple[float, float, list[tuple[float, float, float, float, str, int | None]]]] = []
+        # block entry: (x0, y0, x1, y1, text, is_code, col)
+        page_blocks: list[tuple[float, float, list[tuple[float, float, float, float, str, bool, int | None]]]] = []
+        page_vector_crops: list[list[fitz.Rect]] = []
         xref_page_counts: Counter[int] = Counter()
 
         for page in doc:
             width = float(page.rect.width)
             height = float(page.rect.height)
             mid_x = width / 2.0
-            raw_blocks = page.get_text("blocks")
-            text_blocks: list[tuple[float, float, float, float, str]] = []
+
+            # Track embedded image rects so vector crops don't duplicate raster images
+            embedded_rects: list[fitz.Rect] = []
+            seen_xrefs: set[int] = set()
+            for img in page.get_images(full=True):
+                xref = img[0]
+                if xref not in seen_xrefs:
+                    xref_page_counts[xref] += 1
+                    seen_xrefs.add(xref)
+                for r in page.get_image_rects(xref):
+                    if r.width >= 50 and r.height >= 50:
+                        embedded_rects.append(r)
+
+            # Detect vector tables / circuits / charts via PyMuPDF's fast C++ cluster_drawings()
+            raw_clusters = page.cluster_drawings()
+            valid_clusters: list[fitz.Rect] = []
+            for r in raw_clusters:
+                if r.y0 <= 55 or r.y1 >= height - 50:
+                    continue
+                if r.width < 65 or r.height < 40:
+                    continue
+                if r.width > width * 0.94 and r.height > height * 0.8:
+                    continue  # skip full-page border frames
+                # Skip if largely overlaps an already embedded raster image
+                if any(
+                    (r & er).get_area() > 0.5 * min(r.get_area(), er.get_area())
+                    for er in embedded_rects
+                    if r.intersects(er)
+                ):
+                    continue
+                # Skip empty "Área livre" boxes or question heading banners
+                clip_txt = page.get_text("text", clip=r).strip()
+                if clip_txt and (_AREA_LIVRE_RE.match(clip_txt) or _QUESTION_OBJECTIVE_RE.match(clip_txt)):
+                    continue
+                if not clip_txt and r.height < 60:
+                    continue
+                # Expand slightly so adjacent diagram labels (e.g. circuit pins A/B/C/D/Y) are included
+                padded = fitz.Rect(
+                    max(10.0, r.x0 - 6.0),
+                    max(52.0, r.y0 - 6.0),
+                    min(width - 10.0, r.x1 + 8.0),
+                    min(height - 46.0, r.y1 + 6.0),
+                )
+                valid_clusters.append(padded)
+
+            page_vector_crops.append(valid_clusters)
+
+            page_dict = page.get_text("dict")
+            text_blocks: list[tuple[float, float, float, float, str, bool]] = []
             page_alnum = 0
 
-            for blk in raw_blocks:
-                x0, y0, x1, y1, text, _blk_no, blk_type = blk
-                if blk_type != 0:
+            for blk in page_dict.get("blocks", []):
+                if blk.get("type") != 0:
                     continue
-                cleaned = _normalize_text(text)
-                if not cleaned.strip():
+                x0, y0, x1, y1 = (float(v) for v in blk["bbox"])
+                formatted, is_code = _extract_formatted_block(blk)
+                if not formatted.strip():
                     continue
-                page_alnum += sum(ch.isalnum() for ch in cleaned)
+
+                page_alnum += sum(ch.isalnum() for ch in formatted)
 
                 # Skip top barcode/margin and bottom footer
                 if y1 <= 52 or y0 >= height - 45:
                     continue
-                text_blocks.append((float(x0), float(y0), float(x1), float(y1), cleaned))
+
+                # If this block is a standalone option letter (A-E) at the left margin next to a cropped
+                # diagram cluster, label it clearly BEFORE crop suppression so diagram options aren't lost.
+                m_standalone_opt = _ALT_STANDALONE_RE.match(formatted.strip())
+                if m_standalone_opt and not is_code and x0 < 65.0:
+                    letter = m_standalone_opt.group(1)
+                    blk_cy = (y0 + y1) / 2.0
+                    has_adjacent_crop = any(
+                        crop.x0 >= x0 and crop.y0 <= blk_cy <= crop.y1 for crop in valid_clusters
+                    )
+                    if has_adjacent_crop:
+                        formatted = f"{letter}) [Ver imagem da alternativa {letter}]"
+
+                # Suppress garbled cell/pin text that sits inside a cropped vector table/diagram
+                blk_rect = fitz.Rect(x0, y0, x1, y1)
+                is_structural_heading = bool(
+                    _QUESTION_OBJECTIVE_RE.match(formatted)
+                    or _QUESTION_DISCURSIVE_RE.match(formatted)
+                    or _PERCEPTION_SURVEY_RE.search(formatted)
+                )
+                has_options = any(_ALT_STRICT_RE.match(ln) for ln in formatted.splitlines())
+                if (
+                    not is_structural_heading
+                    and not has_options
+                    and not is_code
+                    and any(_rect_contains_center(crop, blk_rect) for crop in valid_clusters)
+                ):
+                    continue
+
+                text_blocks.append((x0, y0, x1, y1, formatted, is_code))
 
             total_alnum += page_alnum
             if page_alnum >= 30:
@@ -238,7 +447,7 @@ def extract_exam_from_pdf(pdf_bytes: bytes) -> ExtractionResult:
                 for b in text_blocks
             )
 
-            ordered: list[tuple[float, float, float, float, str, int | None]] = []
+            ordered: list[tuple[float, float, float, float, str, bool, int | None]] = []
             if has_right_question:
                 full_width = [b for b in text_blocks if b[0] < mid_x - 20 and b[2] > mid_x + 20]
                 left_col = [b for b in text_blocks if b not in full_width and ((b[0] + b[2]) / 2.0) < mid_x]
@@ -257,19 +466,12 @@ def extract_exam_from_pdf(pdf_bytes: bytes) -> ExtractionResult:
 
             page_blocks.append((width, height, ordered))
 
-            seen_xrefs: set[int] = set()
-            for img in page.get_images(full=True):
-                xref = img[0]
-                if xref not in seen_xrefs:
-                    xref_page_counts[xref] += 1
-                    seen_xrefs.add(xref)
-
         if total_alnum < 100 or pages_with_text == 0:
             raise InvalidPDFError(
                 "O PDF enviado não contém camada de texto selecionável (arquivo possivelmente escaneado)."
             )
 
-        # 2. Segment objective questions (PB04) and record spatial spans for image association
+        # 2. Segment objective questions (PB04) and record spatial spans
         raw_questions: list[dict] = []
         current_q: dict | None = None
         in_discursive = False
@@ -279,7 +481,7 @@ def extract_exam_from_pdf(pdf_bytes: bytes) -> ExtractionResult:
             if stop_scanning:
                 break
 
-            for _x0, y0, _x1, _y1, text, col in blocks:
+            for _x0, y0, _x1, _y1, text, is_code, col in blocks:
                 if _PERCEPTION_SURVEY_RE.search(text):
                     if current_q is not None:
                         current_q["end_page"] = page_idx
@@ -306,7 +508,7 @@ def extract_exam_from_pdf(pdf_bytes: bytes) -> ExtractionResult:
                     rest_lines = text.splitlines()[1:]
                     current_q = {
                         "number": q_num,
-                        "chunks": ["\n".join(rest_lines)] if rest_lines else [],
+                        "chunks": [("\n".join(rest_lines), False)] if rest_lines else [],
                         "start_page": page_idx,
                         "start_y": y0,
                         "end_page": page_count,
@@ -323,47 +525,50 @@ def extract_exam_from_pdf(pdf_bytes: bytes) -> ExtractionResult:
                 if _NOISE_LINE_RE.match(text.strip()):
                     continue
 
-                current_q["chunks"].append(text)
+                current_q["chunks"].append((text, is_code))
 
         if not raw_questions:
             raise InvalidPDFError(
                 "Nenhuma questão objetiva no padrão ENADE (ex.: 'QUESTÃO 01') foi encontrada neste PDF."
             )
 
-        # 3. Extract and associate embedded images to their owning objective question
-        for page_idx, page in enumerate(doc):
+        # 3. Associate embedded raster images + cropped vector diagrams/tables to owning questions
+        def find_owner(page_idx: int, rect: fitz.Rect, page_width: float) -> dict | None:
             page_questions = [
                 q for q in raw_questions if q["start_page"] <= page_idx <= q["end_page"]
             ]
             if not page_questions:
-                continue
+                return None
+            mid_x = page_width / 2.0
+            x_center = (rect.x0 + rect.x1) / 2.0
+            y_center = (rect.y0 + rect.y1) / 2.0
+            rect_col = 0 if x_center < mid_x else 1
 
-            mid_x = float(page.rect.width) / 2.0
+            for q in page_questions:
+                if q["col"] is not None and q["col"] != rect_col:
+                    continue
+                min_y = q["start_y"] if q["start_page"] == page_idx else -1.0
+                max_y = q["end_y"] if q["end_page"] == page_idx else 10_000.0
+                if min_y <= y_center <= max_y:
+                    return q
+            return None
+
+        for page_idx, page in enumerate(doc):
+            page_width = float(page.rect.width)
+
+            # 3a. Embedded raster images
             for img in page.get_images(full=True):
                 xref = img[0]
                 if xref_page_counts[xref] >= 3:
-                    continue  # skip repeating logos/headers
+                    continue
                 rects = page.get_image_rects(xref)
                 if not rects:
                     continue
                 rect = rects[0]
                 if rect.width < 50 or rect.height < 50:
-                    continue  # skip tiny decorative icons
+                    continue
 
-                x_center = (rect.x0 + rect.x1) / 2.0
-                y_center = (rect.y0 + rect.y1) / 2.0
-                img_col = 0 if x_center < mid_x else 1
-
-                owner = None
-                for q in page_questions:
-                    if q["col"] is not None and q["col"] != img_col:
-                        continue
-                    min_y = q["start_y"] if q["start_page"] == page_idx else -1.0
-                    max_y = q["end_y"] if q["end_page"] == page_idx else 10_000.0
-                    if min_y <= y_center <= max_y:
-                        owner = q
-                        break
-
+                owner = find_owner(page_idx, rect, page_width)
                 if owner is not None:
                     extracted = _extract_image_bytes(doc, xref)
                     if extracted is not None:
@@ -372,12 +577,20 @@ def extract_exam_from_pdf(pdf_bytes: bytes) -> ExtractionResult:
                             ExtractedImage(content=img_bytes, ext=ext, page_index=page_idx)
                         )
 
-        # 4. Split each question into statement + options A-E
+            # 3b. Vector tables / circuits / charts rendered as crisp 180-DPI PNG crops
+            for crop_rect in page_vector_crops[page_idx]:
+                owner = find_owner(page_idx, crop_rect, page_width)
+                if owner is not None:
+                    pix = page.get_pixmap(clip=crop_rect, dpi=180)
+                    owner["images"].append(
+                        ExtractedImage(content=pix.tobytes("png"), ext="png", page_index=page_idx)
+                    )
+
+        # 4. Split each question into formatted statement + options A-E
         questions: list[ExtractedQuestion] = []
         warnings_count = 0
         for q in raw_questions:
-            joined = "\n".join(c for c in q["chunks"] if c.strip())
-            statement, options, has_warnings, warning_message = _split_statement_and_options(joined)
+            statement, options, has_warnings, warning_message = _split_statement_and_options(q["chunks"])
             if has_warnings:
                 warnings_count += 1
             questions.append(
