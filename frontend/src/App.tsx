@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { AdminExamReviewPage } from "./pages/AdminExamReviewPage";
 import { AdminHomePage } from "./pages/AdminHomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { StudentHomePage } from "./pages/StudentHomePage";
@@ -25,6 +26,14 @@ export function App() {
             element={
               <ProtectedRoute allowedRole="admin">
                 <AdminHomePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/exams/:examId/review"
+            element={
+              <ProtectedRoute allowedRole="admin">
+                <AdminExamReviewPage />
               </ProtectedRoute>
             }
           />
