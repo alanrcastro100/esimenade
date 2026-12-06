@@ -15,6 +15,7 @@ import {
 
 import { adminExamsApi } from "../api/adminExams";
 import { ApiError } from "../api/client";
+import { MarkdownContent } from "../components/MarkdownContent";
 import { TopAppBar } from "../components/TopAppBar";
 import type { AdminExamDetail, AdminQuestion, OptionLetter } from "../types/exam";
 
@@ -299,9 +300,9 @@ function QuestionEditorCard({ question, onUpdated, onDeleted }: QuestionEditorCa
         </div>
       ) : (
         <div className="mt-4 space-y-4">
-          <p className="whitespace-pre-line text-sm leading-relaxed text-md-on-surface">
-            {question.statement || "(Enunciado vazio — clique em Editar texto)"}
-          </p>
+          <MarkdownContent
+            content={question.statement || "(Enunciado vazio — clique em Editar texto)"}
+          />
 
           <div className="space-y-2">
             {OPTION_LETTERS.map((letter) => {
@@ -328,9 +329,9 @@ function QuestionEditorCard({ question, onUpdated, onDeleted }: QuestionEditorCa
                   >
                     {letter}
                   </span>
-                  <span className="flex-1 whitespace-pre-line leading-relaxed">
-                    {text || "(Alternativa vazia)"}
-                  </span>
+                  <div className="flex-1 min-w-0">
+                    <MarkdownContent content={text || "(Alternativa vazia)"} />
+                  </div>
                   {isCorrect && (
                     <span className="shrink-0 rounded-full bg-md-primary px-2.5 py-0.5 text-[11px] font-medium text-md-on-primary">
                       Correta
