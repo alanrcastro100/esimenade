@@ -4,5 +4,7 @@ sqlalchemy==2.0.36
 pydantic[email]==2.10.4
 pydantic-settings==2.7.0
 PyJWT==2.10.1
+pymupdf==1.25.5
+python-multipart==0.0.20
 pytest==8.3.4
 httpx==0.28.1
