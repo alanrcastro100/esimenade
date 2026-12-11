@@ -9,7 +9,7 @@ import jwt
 from app.core.config import settings
 
 
-PBKDF2_ITERATIONS = 100_000
+PBKDF2_ITERATIONS = 600_000
 
 
 def hash_password(password: str) -> str:
@@ -37,10 +37,19 @@ def create_access_token(subject: str, role: str) -> str:
         "sub": subject,
         "role": role,
         "iat": now,
+        "iss": settings.jwt_issuer,
+        "aud": settings.jwt_audience,
         "exp": now + timedelta(minutes=settings.jwt_expire_minutes),
     }
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
 
 def decode_access_token(token: str) -> dict[str, Any]:
-    return jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
+    return jwt.decode(
+        token,
+        settings.jwt_secret_key,
+        algorithms=[settings.jwt_algorithm],
+        issuer=settings.jwt_issuer,
+        audience=settings.jwt_audience,
+        options={"require": ["exp", "sub", "iss", "aud"]},
+    )

@@ -1,12 +1,13 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.models.exam import ExamStatus
 
 
 OptionLetter = Literal["A", "B", "C", "D", "E"]
+ExamTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=200)]
 
 
 class QuestionImageResponse(BaseModel):
@@ -64,7 +65,7 @@ class AdminExamDetail(AdminExamSummary):
 
 
 class AdminExamUpdate(BaseModel):
-    title: str | None = Field(default=None, min_length=2, max_length=200)
+    title: ExamTitle | None = None
     year: int | None = Field(default=None, ge=1990, le=2100)
 
 

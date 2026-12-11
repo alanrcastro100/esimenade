@@ -1,8 +1,9 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import require_admin
 from app.models.user import User
@@ -27,14 +28,40 @@ def list_admin_exams(
 
 
 @router.post("/upload", response_model=ExamUploadResponse, status_code=status.HTTP_201_CREATED)
-async def upload_exam_pdf(
+def upload_exam_pdf(
     file: UploadFile = File(...),
     title: str = Form(..., min_length=2, max_length=200),
     year: int = Form(..., ge=1990, le=2100),
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> ExamUploadResponse:
-    pdf_bytes = await file.read()
+    if len(title.strip()) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Informe um título com pelo menos 2 caracteres.",
+        )
+
+    max_bytes = settings.max_upload_size_mb * 1024 * 1024
+    chunk_size = 1024 * 1024
+    chunks: list[bytes] = []
+    total_read = 0
+
+    while True:
+        chunk = file.file.read(chunk_size)
+        if not chunk:
+            break
+        total_read += len(chunk)
+        if total_read > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=(
+                    f"O arquivo PDF excede o tamanho máximo permitido de "
+                    f"{settings.max_upload_size_mb} MB."
+                ),
+            )
+        chunks.append(chunk)
+
+    pdf_bytes = b"".join(chunks)
     return exam_service.create_exam_from_upload(
         db,
         filename=file.filename or "prova.pdf",
@@ -64,7 +91,7 @@ def update_admin_exam(
 ) -> AdminExamSummary:
     exam = exam_service.get_exam_or_404(db, exam_id)
     if payload.title is not None:
-        exam.title = payload.title.strip()
+        exam.title = payload.title
     if payload.year is not None:
         exam.year = payload.year
     exam.updated_at = datetime.now(timezone.utc)

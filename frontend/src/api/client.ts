@@ -2,6 +2,7 @@ import type { LoginResponse, User } from "../types/auth";
 
 const API_BASE = "/api";
 const TOKEN_KEY = "esimenade_access_token";
+const REQUEST_TIMEOUT_MS = 60_000;
 
 export class ApiError extends Error {
   status: number;
@@ -37,11 +38,18 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
   }
 
   const response = await fetch(`${API_BASE}${path}`, {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     ...options,
     headers,
   });
 
   if (!response.ok) {
+    // Sessão expirada/inválida: descarta o token e volta ao login (fail secure).
+    if (response.status === 401 && token && path !== "/auth/login") {
+      setStoredToken(null);
+      window.location.assign("/login");
+    }
+
     let detail = "Ocorreu um erro ao comunicar com o servidor.";
     try {
       const body = await response.json();
@@ -70,11 +78,5 @@ export const authApi = {
   },
   me(): Promise<User> {
     return request<User>("/auth/me");
-  },
-  adminOverview(): Promise<{ message: string; role: string; permissions: string[] }> {
-    return request("/admin/overview");
-  },
-  studentOverview(): Promise<{ message: string; role: string; permissions: string[] }> {
-    return request("/student/overview");
   },
 };

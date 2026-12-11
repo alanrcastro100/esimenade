@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -17,6 +17,13 @@ def client():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+
+    @event.listens_for(engine, "connect")
+    def _pragma(dbapi_connection, _record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     Base.metadata.create_all(bind=engine)
 
@@ -52,8 +59,12 @@ def test_admin_login_success_and_access(client: TestClient):
     assert me.status_code == 200
     assert me.json()["role"] == "admin"
 
-    admin_res = client.get("/api/admin/overview", headers={"Authorization": f"Bearer {token}"})
+    admin_res = client.get("/api/admin/exams", headers={"Authorization": f"Bearer {token}"})
     assert admin_res.status_code == 200
+
+    # Admin can also access student simulation listing for testing (LLD §5.3)
+    student_sim_res = client.get("/api/exams", headers={"Authorization": f"Bearer {token}"})
+    assert student_sim_res.status_code == 200
 
 
 def test_student_login_success_and_admin_route_blocked(client: TestClient):
@@ -66,11 +77,11 @@ def test_student_login_success_and_admin_route_blocked(client: TestClient):
     assert data["user"]["role"] == "student"
     token = data["access_token"]
 
-    student_res = client.get("/api/student/overview", headers={"Authorization": f"Bearer {token}"})
+    student_res = client.get("/api/exams", headers={"Authorization": f"Bearer {token}"})
     assert student_res.status_code == 200
 
     # PB02: aluno não pode acessar funcionalidades de administrador
-    forbidden = client.get("/api/admin/overview", headers={"Authorization": f"Bearer {token}"})
+    forbidden = client.get("/api/admin/exams", headers={"Authorization": f"Bearer {token}"})
     assert forbidden.status_code == 403
 
 
@@ -91,5 +102,5 @@ def test_invalid_credentials_rejected(client: TestClient):
 
 def test_protected_routes_require_token(client: TestClient):
     assert client.get("/api/auth/me").status_code == 401
-    assert client.get("/api/admin/overview").status_code == 401
-    assert client.get("/api/student/overview").status_code == 401
+    assert client.get("/api/admin/exams").status_code == 401
+    assert client.get("/api/exams").status_code == 401

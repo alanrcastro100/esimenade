@@ -48,10 +48,10 @@ def require_admin(current_user: User = Depends(get_current_user)) -> User:
     return current_user
 
 
-def require_student(current_user: User = Depends(get_current_user)) -> User:
-    if current_user.role != UserRole.STUDENT:
+def require_student_or_admin(current_user: User = Depends(get_current_user)) -> User:
+    if current_user.role not in (UserRole.STUDENT, UserRole.ADMIN):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Acesso restrito ao perfil de aluno.",
+            detail="Acesso restrito aos perfis de aluno ou administrador.",
         )
     return current_user

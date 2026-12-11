@@ -64,14 +64,52 @@ function QuestionEditorCard({ question, onUpdated, onDeleted }: QuestionEditorCa
     setOptionC(question.option_c);
     setOptionD(question.option_d);
     setOptionE(question.option_e);
-  }, [question]);
+    // Depende só do texto: mudar gabarito/imagem não descarta a edição em andamento
+  }, [
+    question.statement,
+    question.option_a,
+    question.option_b,
+    question.option_c,
+    question.option_d,
+    question.option_e,
+  ]);
+
+  function startEditing() {
+    setStatement(question.statement);
+    setOptionA(question.option_a);
+    setOptionB(question.option_b);
+    setOptionC(question.option_c);
+    setOptionD(question.option_d);
+    setOptionE(question.option_e);
+    setEditing(true);
+  }
 
   function flashSaved() {
     setSavedFeedback(true);
     window.setTimeout(() => setSavedFeedback(false), 1800);
   }
 
+  async function handleClearKey() {
+    setError(null);
+    setSaving(true);
+    try {
+      const updated = await adminExamsApi.updateQuestion(question.id, {
+        clear_correct_option: true,
+      });
+      onUpdated(updated);
+      flashSaved();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao limpar gabarito.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handleSelectKey(letter: OptionLetter) {
+    if (question.correct_option === letter) {
+      await handleClearKey();
+      return;
+    }
     setError(null);
     setSaving(true);
     try {
@@ -148,10 +186,22 @@ function QuestionEditorCard({ question, onUpdated, onDeleted }: QuestionEditorCa
           </span>
 
           {question.correct_option ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800 border border-emerald-200">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Gabarito: {question.correct_option}
-            </span>
+            <div className="inline-flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800 border border-emerald-200">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Gabarito: {question.correct_option}
+              </span>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleClearKey()}
+                title="Limpar gabarito desta questão"
+                className="inline-flex items-center gap-1 rounded-full border border-md-outline-variant/60 bg-md-surface px-2.5 py-1 text-xs font-medium text-md-on-surface-variant transition hover:bg-md-surface-container disabled:opacity-50 cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+                <span>Limpar gabarito</span>
+              </button>
+            </div>
           ) : (
             <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800 border border-amber-200">
               Gabarito pendente
@@ -177,7 +227,7 @@ function QuestionEditorCard({ question, onUpdated, onDeleted }: QuestionEditorCa
           {!editing ? (
             <button
               type="button"
-              onClick={() => setEditing(true)}
+              onClick={startEditing}
               className="inline-flex items-center gap-1.5 rounded-full border border-md-outline-variant px-3.5 py-1.5 text-xs font-medium text-md-primary transition hover:bg-md-primary-container/40 cursor-pointer"
             >
               <Pencil className="h-3.5 w-3.5" />
@@ -358,6 +408,11 @@ export function AdminExamReviewPage() {
   const [filter, setFilter] = useState<FilterMode>("all");
   const [publishing, setPublishing] = useState(false);
 
+  const [editingMeta, setEditingMeta] = useState(false);
+  const [metaTitle, setMetaTitle] = useState("");
+  const [metaYear, setMetaYear] = useState("");
+  const [savingMeta, setSavingMeta] = useState(false);
+
   async function loadExam() {
     const id = Number(examId);
     if (!Number.isInteger(id)) {
@@ -402,32 +457,85 @@ export function AdminExamReviewPage() {
     return questions;
   }, [exam, filter]);
 
-  function handleQuestionUpdated(updated: AdminQuestion) {
+  function applyQuestions(change: (questions: AdminQuestion[]) => AdminQuestion[]) {
     setExam((prev) => {
       if (!prev) return prev;
-      const questions = prev.questions.map((q) => (q.id === updated.id ? updated : q));
+      const questions = change(prev.questions);
+      const answeredKeyCount = questions.filter((q) => q.correct_option !== null).length;
+      const warningsCount = questions.filter((q) => q.has_warnings).length;
+      const shouldDemote =
+        questions.length === 0 || answeredKeyCount < questions.length || warningsCount > 0;
       return {
         ...prev,
+        status: shouldDemote ? "draft" : prev.status,
         questions,
         question_count: questions.length,
-        answered_key_count: questions.filter((q) => q.correct_option !== null).length,
-        warnings_count: questions.filter((q) => q.has_warnings).length,
+        answered_key_count: answeredKeyCount,
+        warnings_count: warningsCount,
       };
     });
   }
 
+  function handleQuestionUpdated(updated: AdminQuestion) {
+    if (exam?.status === "published" && (updated.correct_option === null || updated.has_warnings)) {
+      setActionMessage(
+        "A prova retornou automaticamente para rascunho até que o gabarito e os avisos sejam regularizados.",
+      );
+    }
+    applyQuestions((questions) => questions.map((q) => (q.id === updated.id ? updated : q)));
+  }
+
   function handleQuestionDeleted(questionId: number) {
-    setExam((prev) => {
-      if (!prev) return prev;
-      const questions = prev.questions.filter((q) => q.id !== questionId);
-      return {
-        ...prev,
-        questions,
-        question_count: questions.length,
-        answered_key_count: questions.filter((q) => q.correct_option !== null).length,
-        warnings_count: questions.filter((q) => q.has_warnings).length,
-      };
-    });
+    if (exam?.status === "published" && exam.questions.length === 1) {
+      setActionMessage(
+        "A prova retornou automaticamente para rascunho pois ficou sem questões cadastradas.",
+      );
+    }
+    applyQuestions((questions) => questions.filter((q) => q.id !== questionId));
+  }
+
+  function startEditingMetadata() {
+    if (!exam) return;
+    setMetaTitle(exam.title);
+    setMetaYear(String(exam.year));
+    setEditingMeta(true);
+    setError(null);
+  }
+
+  async function handleSaveMetadata() {
+    if (!exam) return;
+    const trimmedTitle = metaTitle.trim();
+    const parsedYear = Number(metaYear);
+    if (trimmedTitle.length < 2 || !Number.isInteger(parsedYear) || parsedYear < 1990 || parsedYear > 2100) {
+      setError("Informe um título válido (mínimo 2 caracteres) e um ano entre 1990 e 2100.");
+      return;
+    }
+
+    setError(null);
+    setActionMessage(null);
+    setSavingMeta(true);
+    try {
+      const updated = await adminExamsApi.updateExam(exam.id, {
+        title: trimmedTitle,
+        year: parsedYear,
+      });
+      setExam((prev) =>
+        prev
+          ? {
+              ...prev,
+              title: updated.title,
+              year: updated.year,
+              updated_at: updated.updated_at,
+            }
+          : prev,
+      );
+      setEditingMeta(false);
+      setActionMessage("Título e ano da prova atualizados com sucesso.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Não foi possível atualizar os dados da prova.");
+    } finally {
+      setSavingMeta(false);
+    }
   }
 
   async function handlePublish() {
@@ -479,22 +587,73 @@ export function AdminExamReviewPage() {
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span>Voltar ao painel de provas</span>
               </button>
-              <div className="mt-1 flex flex-wrap items-center gap-2.5">
-                <h1 className="text-lg font-medium text-md-on-surface truncate">
-                  {exam ? `${exam.title} (${exam.year})` : "Carregando prova..."}
-                </h1>
-                {exam && (
-                  <span
-                    className={`rounded-full px-3 py-0.5 text-xs font-medium ${
-                      exam.status === "published"
-                        ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                        : "bg-md-primary-container text-md-on-primary-container"
-                    }`}
+              {editingMeta && exam ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={metaTitle}
+                    onChange={(e) => setMetaTitle(e.target.value)}
+                    aria-label="Título da prova"
+                    placeholder="Título da prova"
+                    className="w-full sm:w-72 rounded-xl border border-md-outline bg-md-surface px-3 py-1.5 text-sm text-md-on-surface focus:border-md-primary focus:outline-none focus:ring-2 focus:ring-md-primary/20"
+                  />
+                  <input
+                    type="number"
+                    min={1990}
+                    max={2100}
+                    value={metaYear}
+                    onChange={(e) => setMetaYear(e.target.value)}
+                    aria-label="Ano da prova"
+                    className="w-24 rounded-xl border border-md-outline bg-md-surface px-3 py-1.5 text-sm text-md-on-surface focus:border-md-primary focus:outline-none focus:ring-2 focus:ring-md-primary/20"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingMeta}
+                    onClick={() => void handleSaveMetadata()}
+                    className="inline-flex items-center gap-1 rounded-full bg-md-primary px-3.5 py-1.5 text-xs font-medium text-md-on-primary transition hover:bg-md-primary-hover disabled:opacity-50 cursor-pointer"
                   >
-                    {exam.status === "published" ? "Liberada" : "Rascunho"}
-                  </span>
-                )}
-              </div>
+                    <Check className="h-3.5 w-3.5" />
+                    <span>{savingMeta ? "Salvando..." : "Salvar"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingMeta}
+                    onClick={() => setEditingMeta(false)}
+                    className="inline-flex items-center gap-1 rounded-full border border-md-outline-variant px-3 py-1.5 text-xs font-medium text-md-on-surface-variant transition hover:bg-md-surface-container cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Cancelar</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-1 flex flex-wrap items-center gap-2.5">
+                  <h1 className="text-lg font-medium text-md-on-surface truncate">
+                    {exam ? `${exam.title} (${exam.year})` : "Carregando prova..."}
+                  </h1>
+                  {exam && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={startEditingMetadata}
+                        title="Editar título e ano da prova"
+                        className="inline-flex items-center gap-1 rounded-full border border-md-outline-variant/70 px-2.5 py-0.5 text-xs font-medium text-md-primary transition hover:bg-md-primary-container/40 cursor-pointer"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        <span>Editar dados</span>
+                      </button>
+                      <span
+                        className={`rounded-full px-3 py-0.5 text-xs font-medium ${
+                          exam.status === "published"
+                            ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                            : "bg-md-primary-container text-md-on-primary-container"
+                        }`}
+                      >
+                        {exam.status === "published" ? "Liberada" : "Rascunho"}
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
 
             {exam && (
@@ -562,7 +721,7 @@ export function AdminExamReviewPage() {
                 </button>
               ))}
               <span className="ml-auto hidden sm:inline text-xs text-md-on-surface-variant">
-                Clique em uma alternativa (A–E) para registrar o gabarito oficial
+                Clique em uma alternativa (A–E) para registrar ou clique novamente para limpar
               </span>
             </div>
           )}
@@ -591,7 +750,7 @@ export function AdminExamReviewPage() {
           <div className="rounded-3xl bg-md-surface p-10 text-center text-sm text-md-on-surface-variant border border-md-outline-variant/40">
             Carregando questões extraídas...
           </div>
-        ) : filteredQuestions.length === 0 ? (
+        ) : !exam ? null : filteredQuestions.length === 0 ? (
           <div className="rounded-3xl bg-md-surface p-10 text-center text-sm text-md-on-surface-variant border border-md-outline-variant/40">
             Nenhuma questão encontrada para o filtro selecionado.
           </div>

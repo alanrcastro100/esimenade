@@ -5,11 +5,11 @@ import { useAuth } from "../contexts/AuthContext";
 import type { UserRole } from "../types/auth";
 
 interface ProtectedRouteProps {
-  allowedRole: UserRole;
+  allowedRoles?: UserRole[];
   children: ReactNode;
 }
 
-export function ProtectedRoute({ allowedRole, children }: ProtectedRouteProps) {
+export function ProtectedRoute({ allowedRoles = [], children }: ProtectedRouteProps) {
   const { user, loading } = useAuth();
 
   if (loading) {
@@ -29,7 +29,7 @@ export function ProtectedRoute({ allowedRole, children }: ProtectedRouteProps) {
     return <Navigate to="/login" replace />;
   }
 
-  if (user.role !== allowedRole) {
+  if (allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
     const fallback = user.role === "admin" ? "/admin" : "/exams";
     return <Navigate to={fallback} replace />;
   }

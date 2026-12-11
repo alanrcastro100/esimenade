@@ -1,6 +1,6 @@
 from pathlib import Path
 
-import fitz
+import pymupdf as fitz
 import pytest
 
 from app.services.pdf_extractor import InvalidPDFError, extract_exam_from_pdf

@@ -10,15 +10,21 @@ venv/
 backend/storage/
 *.db
 *.sqlite3
+*.db-journal
 
 # Environment
 .env
-.env.local
+.env.*
+!.env.example
 
 # Node / Frontend
 frontend/node_modules/
 frontend/dist/
 npm-debug.log*
+*.tsbuildinfo
+
+# Artefatos de zip do macOS
+__MACOSX/
 
 # Editors / OS
 .vscode/

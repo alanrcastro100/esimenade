@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 import re
 import time
 
-import fitz
+import pymupdf as fitz
 
 
 class InvalidPDFError(ValueError):

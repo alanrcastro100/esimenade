@@ -4,12 +4,16 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
+  Check,
   CheckCircle2,
   EyeOff,
   FileText,
   FileUp,
   ListChecks,
+  Pencil,
+  Play,
   Trash2,
+  X,
 } from "lucide-react";
 
 import { adminExamsApi } from "../api/adminExams";
@@ -53,6 +57,10 @@ export function AdminHomePage() {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadResult, setUploadResult] = useState<ExamUploadResponse | null>(null);
   const [busyExamId, setBusyExamId] = useState<number | null>(null);
+
+  const [editingExamId, setEditingExamId] = useState<number | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editYear, setEditYear] = useState("");
 
   async function loadExams() {
     setLoadingExams(true);
@@ -143,6 +151,37 @@ export function AdminHomePage() {
       setExams((prev) => prev.filter((item) => item.id !== exam.id));
     } catch (err) {
       setListError(err instanceof ApiError ? err.message : "Erro ao excluir prova.");
+    } finally {
+      setBusyExamId(null);
+    }
+  }
+
+  function startEditExam(exam: AdminExamSummary) {
+    setEditingExamId(exam.id);
+    setEditTitle(exam.title);
+    setEditYear(String(exam.year));
+    setListError(null);
+  }
+
+  async function handleSaveExamMetadata(examId: number) {
+    const trimmedTitle = editTitle.trim();
+    const parsedYear = Number(editYear);
+    if (trimmedTitle.length < 2 || !Number.isInteger(parsedYear) || parsedYear < 1990 || parsedYear > 2100) {
+      setListError("Informe um título válido (mínimo 2 caracteres) e um ano entre 1990 e 2100.");
+      return;
+    }
+
+    setBusyExamId(examId);
+    setListError(null);
+    try {
+      const updated = await adminExamsApi.updateExam(examId, {
+        title: trimmedTitle,
+        year: parsedYear,
+      });
+      setExams((prev) => prev.map((item) => (item.id === examId ? updated : item)));
+      setEditingExamId(null);
+    } catch (err) {
+      setListError(err instanceof ApiError ? err.message : "Erro ao atualizar metadados da prova.");
     } finally {
       setBusyExamId(null);
     }
@@ -296,10 +335,18 @@ export function AdminHomePage() {
 
         {/* Lista de Provas Cadastradas */}
         <section>
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-medium text-md-on-surface">
               Provas Cadastradas ({exams.length})
             </h2>
+            <button
+              type="button"
+              onClick={() => navigate("/exams")}
+              className="inline-flex items-center gap-1.5 rounded-full border border-md-outline-variant bg-md-surface px-4 py-1.5 text-xs font-medium text-md-primary transition hover:bg-md-primary-container/40 cursor-pointer"
+            >
+              <Play className="h-3.5 w-3.5" />
+              <span>Visualizar área de simulados (/exams)</span>
+            </button>
           </div>
 
           {listError && (
@@ -313,7 +360,7 @@ export function AdminHomePage() {
             <div className="rounded-3xl bg-md-surface p-10 text-center text-sm text-md-on-surface-variant border border-md-outline-variant/40">
               Carregando provas...
             </div>
-          ) : exams.length === 0 ? (
+          ) : listError && exams.length === 0 ? null : exams.length === 0 ? (
             <div className="rounded-3xl bg-md-surface p-10 text-center border border-md-outline-variant/40">
               <ListChecks className="mx-auto h-10 w-10 text-md-primary/60" />
               <p className="mt-3 text-base font-medium text-md-on-surface">
@@ -362,9 +409,59 @@ export function AdminHomePage() {
                           )}
                         </div>
 
-                        <h3 className="mt-2 text-lg font-medium text-md-on-surface truncate">
-                          {exam.title}
-                        </h3>
+                        {editingExamId === exam.id ? (
+                          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={editTitle}
+                              onChange={(e) => setEditTitle(e.target.value)}
+                              aria-label="Editar título da prova"
+                              className="w-full sm:w-80 rounded-xl border border-md-outline bg-md-surface px-3 py-1.5 text-sm text-md-on-surface focus:border-md-primary focus:outline-none focus:ring-2 focus:ring-md-primary/20"
+                            />
+                            <input
+                              type="number"
+                              min={1990}
+                              max={2100}
+                              value={editYear}
+                              onChange={(e) => setEditYear(e.target.value)}
+                              aria-label="Editar ano da prova"
+                              className="w-24 rounded-xl border border-md-outline bg-md-surface px-3 py-1.5 text-sm text-md-on-surface focus:border-md-primary focus:outline-none focus:ring-2 focus:ring-md-primary/20"
+                            />
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleSaveExamMetadata(exam.id)}
+                              className="inline-flex items-center gap-1 rounded-full bg-md-primary px-3.5 py-1.5 text-xs font-medium text-md-on-primary transition hover:bg-md-primary-hover disabled:opacity-50 cursor-pointer"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              <span>Salvar</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setEditingExamId(null)}
+                              className="inline-flex items-center gap-1 rounded-full border border-md-outline-variant px-3 py-1.5 text-xs font-medium text-md-on-surface-variant transition hover:bg-md-surface-container cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                              <span>Cancelar</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="mt-2 flex items-center gap-2">
+                            <h3 className="text-lg font-medium text-md-on-surface truncate">
+                              {exam.title}
+                            </h3>
+                            <button
+                              type="button"
+                              onClick={() => startEditExam(exam)}
+                              title="Editar título e ano"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-md-outline-variant/60 px-2.5 py-0.5 text-xs font-medium text-md-primary transition hover:bg-md-primary-container/40 cursor-pointer"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              <span>Editar</span>
+                            </button>
+                          </div>
+                        )}
                         <p className="mt-0.5 text-xs text-md-on-surface-variant truncate">
                           Arquivo original: {exam.source_filename}
                         </p>

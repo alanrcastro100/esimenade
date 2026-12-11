@@ -29,17 +29,17 @@
 ```text
 esimenade/
 ├── docs/
-│   ├── Equipe 1 - Backlog.pdf
-│   ├── tech_stack_e_detalhes.md
 │   ├── LLD.md
-│   └── exemplo_provas/              # PDFs reais do ENADE para validação/testes
+│   └── exemplo_provas/                  # PDFs reais do ENADE para validação/testes
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                  # Entrypoint FastAPI, CORS, StaticFiles (/media), lifespan seed
+│   │   ├── main.py                      # Entrypoint FastAPI, CORS, StaticFiles (/media), lifespan seed
 │   │   ├── core/
-│   │   │   ├── config.py            # Configurações (.env, caminhos, JWT secret, credenciais seed)
-│   │   │   ├── database.py          # Engine SQLite, SessionLocal, Base, get_db
-│   │   │   └── security.py          # Hash de senha (pbkdf2_sha256) e geração/validação de JWT
+│   │   │   ├── config.py                # Configurações (.env, caminhos, JWT secret, limite upload, seed)
+│   │   │   ├── database.py              # Engine SQLite (PRAGMA foreign_keys=ON), SessionLocal, Base, get_db
+│   │   │   ├── rate_limit.py            # Limite de falhas de login (em memória)
+│   │   │   ├── deps.py                  # Dependências RBAC (get_current_user, require_admin, require_student_or_admin)
+│   │   │   └── security.py              # Hash de senha (pbkdf2_sha256) e geração/validação de JWT
 │   │   ├── models/
 │   │   │   ├── user.py
 │   │   │   ├── exam.py
@@ -48,41 +48,52 @@ esimenade/
 │   │   ├── schemas/
 │   │   │   ├── auth.py
 │   │   │   ├── exam.py
-│   │   │   ├── question.py
 │   │   │   └── attempt.py
 │   │   ├── services/
-│   │   │   ├── pdf_extractor.py     # Validação de texto, segmentação de questões e extração de imagens
-│   │   │   ├── exam_service.py      # Regras de publicação (100% gabarito), edição e limpeza de arquivos
-│   │   │   └── attempt_service.py   # Regras de correção imediata (travamento) e correção ao final
+│   │   │   ├── seed.py                  # Criação idempotente dos usuários padrão (admin e student)
+│   │   │   ├── pdf_extractor.py         # Validação de texto, segmentação de questões e extração de imagens/vetores
+│   │   │   ├── exam_service.py          # Regras de publicação (100% gabarito), auto-rascunho, edição e limpeza
+│   │   │   └── attempt_service.py       # Regras de correção imediata (travamento) e correção ao final
 │   │   └── routers/
 │   │       ├── auth.py
 │   │       ├── admin_exams.py
 │   │       ├── admin_questions.py
 │   │       └── student_exams.py
 │   ├── tests/
-│   │   ├── test_pdf_extractor.py    # Testes automatizados com os PDFs de docs/exemplo_provas/
-│   │   ├── test_auth.py
-│   │   ├── test_admin_flow.py
-│   │   └── test_student_flow.py
-│   ├── storage/                     # Ignorado no Git (SQLite + imagens extraídas)
+│   │   ├── test_pdf_extractor.py        # Testes automatizados com os PDFs reais de docs/exemplo_provas/
+│   │   ├── test_auth.py                 # Testes de autenticação JWT e proteção RBAC
+│   │   ├── test_admin_exams.py          # Testes de upload, revisão, gabarito, publicação e limpeza de arquivos
+│   │   ├── test_security.py             # JWT, rate limit, headers, exposição de arquivos e prova em revisão
+│   │   └── test_student_flow.py         # Testes de simulados, não-vazamento de gabarito, modos de correção e cascade
+│   ├── storage/                         # Ignorado no Git (SQLite + imagens extraídas)
 │   │   └── images/
+│   ├── .env.example                     # Modelo de variáveis de ambiente locais
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
-│   │   ├── api/                     # Cliente HTTP + módulos (auth, adminExams, studentExams)
-│   │   ├── contexts/                # AuthContext (usuário logado + token)
-│   │   ├── components/              # Layout, ProtectedRoute, QuestionCard, QuestionNav, etc.
+│   │   ├── api/
+│   │   │   ├── client.ts                # Cliente HTTP base + authApi
+│   │   │   ├── adminExams.ts            # Operações administrativas de provas e questões
+│   │   │   └── studentExams.ts          # Operações de simulados e tentativas do aluno
+│   │   ├── contexts/
+│   │   │   └── AuthContext.tsx          # Estado de sessão do usuário autenticado + token JWT
+│   │   ├── components/
+│   │   │   ├── MarkdownContent.tsx      # Renderização GFM + blocos de código para enunciados e alternativas
+│   │   │   ├── ProtectedRoute.tsx       # Guarda de rotas por perfil (allowedRoles)
+│   │   │   └── TopAppBar.tsx            # Barra superior MD3 com alternância de teste para o administrador
 │   │   ├── pages/
 │   │   │   ├── LoginPage.tsx
-│   │   │   ├── admin/
-│   │   │   │   ├── AdminExamsPage.tsx
-│   │   │   │   └── AdminExamReviewPage.tsx
-│   │   │   └── student/
-│   │   │       ├── StudentExamsPage.tsx
-│   │   │       ├── ExamAttemptPage.tsx
-│   │   │       └── AttemptResultPage.tsx
+│   │   │   ├── AdminHomePage.tsx
+│   │   │   ├── AdminExamReviewPage.tsx
+│   │   │   ├── StudentHomePage.tsx
+│   │   │   ├── ExamAttemptPage.tsx
+│   │   │   └── AttemptResultPage.tsx
 │   │   ├── types/
+│   │   │   ├── auth.ts
+│   │   │   ├── exam.ts
+│   │   │   └── attempt.ts
 │   │   ├── App.tsx
+│   │   ├── index.css
 │   │   └── main.tsx
 │   ├── package.json
 │   └── vite.config.ts
@@ -193,9 +204,9 @@ A análise preliminar dos 3 PDFs reais em `docs/exemplo_provas/` (`2023_PV_engen
 1. **Validação do Arquivo (`PB03`)**:
    - Verifica extensão `.pdf` e assinatura mágica `%PDF-`.
    - Abre com `fitz.open(stream=...)` e contabiliza caracteres extraíveis nas páginas.
-   - Se o documento estiver vazio ou possuir média insignificante de texto selecionável (ex.: `< 50` caracteres úteis no total ou `< 10%` das páginas com texto), rejeita com `HTTP 422` informando que o PDF parece escaneado/sem camada de texto.
+   - Se o documento estiver vazio, tiver menos de `100` caracteres alfanuméricos no total ou nenhuma página com ao menos `30`, rejeita com `HTTP 422` informando que o PDF parece escaneado/sem camada de texto.
 2. **Normalização e Remoção de Ruído**:
-   - Extrai blocos de texto com coordenadas `(x0, y0, x1, y1)` via `page.get_text("blocks")`.
+   - Extrai blocos de texto com coordenadas `(x0, y0, x1, y1)` via `page.get_text("dict")`.
    - Descarta blocos na zona de cabeçalho/rodapé extremo e ruídos conhecidos (`ÁREA LIVRE`, `RASCUNHO`, `LOGO`, `MATÉRIA`).
    - Ordena os blocos respeitando a ordem de leitura da página (incluindo detecção de layout em 2 colunas quando presente).
 3. **Segmentação de Questões (`PB04`)**:
@@ -210,9 +221,9 @@ A análise preliminar dos 3 PDFs reais em `docs/exemplo_provas/` (`2023_PV_engen
    - Se alguma alternativa `A`–`E` não for identificada com segurança, a questão ainda é salva para conferência do admin com `has_warnings = True` e `warning_message` descritiva.
 5. **Extração e Associação de Imagens**:
    - Para cada página, consulta `page.get_images(full=True)` e suas posições via `page.get_image_rects(xref)`.
-   - **Filtragem de ruído**: descarta imagens pequenas (`width < 60px` ou `height < 60px`) e imagens cujo `xref`/hash apareça repetido em `>= 3` páginas (logos institucionais/cabeçalhos).
+   - **Filtragem de ruído**: descarta imagens pequenas (largura ou altura `< 50pt` na página) e imagens cujo `xref`/hash apareça repetido em `>= 3` páginas (logos institucionais/cabeçalhos).
    - **Associação**: vincula cada imagem à questão cujo intervalo `(page_index, y_start..y_end)` contém o centro vertical da imagem.
-   - Salva os arquivos em `backend/storage/images/{exam_id}/q{number}_{order}.png` e registra em `question_images`.
+   - Salva os arquivos em `backend/storage/images/{exam_id}/q{number}_{question_id}_{order}.{ext}` e registra em `question_images`.
 
 ### Meta de Desempenho (`PB04`)
 - Com PyMuPDF operando em C, a extração completa (texto + imagens) de um PDF de 40 questões deve levar entre **0.3s e 1.5s**, com margem folgada abaixo do limite de **5s**.
@@ -239,7 +250,7 @@ Imagens estáticas: `http://localhost:8000/media/images/{exam_id}/{filename}`
 | `POST` | `/admin/exams/upload` | `multipart/form-data` com `file` (PDF), `title` (string) e `year` (int). Valida PDF, extrai questões e imagens, cria prova em `draft` e retorna resumo da extração (incluindo `extraction_time_ms` e `warnings_count`). |
 | `GET` | `/admin/exams/{exam_id}` | Retorna detalhes da prova + todas as questões (incluindo `correct_option`, `has_warnings` e `images[]`). |
 | `PATCH` | `/admin/exams/{exam_id}` | Atualiza metadados (`title`, `year`). |
-| `POST` | `/admin/exams/{exam_id}/publish` | Valida que existe `>= 1` questão e **100%** possuem `correct_option` definido e alternativas `A`–`E` preenchidas. Muda `status` para `published` (ou retorna `422` listando os números das questões pendentes). |
+| `POST` | `/admin/exams/{exam_id}/publish` | Valida que existe `>= 1` questão e **100%** possuem `correct_option` definido alternativas `A`–`E` preenchidas e nenhuma tem aviso pendente. Muda `status` para `published` (ou retorna `422` listando os números das questões pendentes). |
 | `POST` | `/admin/exams/{exam_id}/unpublish` | Retorna a prova para `draft`. |
 | `DELETE` | `/admin/exams/{exam_id}` | Remove a prova, questões, tentativas (cascade) e apaga a pasta de imagens no disco. |
 | `PATCH` | `/admin/questions/{question_id}` | Edita `statement`, `option_a`..`option_e` e/ou `correct_option`. Reavalia `has_warnings`. |
@@ -256,6 +267,16 @@ Imagens estáticas: `http://localhost:8000/media/images/{exam_id}/{filename}`
 | `GET` | `/attempts/{attempt_id}` | Retorna estado atual da tentativa (questões + respostas já salvas). No modo `immediate`, inclui `is_correct` e `correct_option` apenas para questões já respondidas/travadas. |
 | `POST` | `/attempts/{attempt_id}/answers` | Salva imediatamente a resposta de uma questão. Body: `{ question_id, selected_option }`.<br>- **Modo `immediate`**: calcula `is_correct`, salva com `is_locked = True` e retorna `{ question_id, selected_option, is_locked: true, is_correct, correct_option }`. Se a questão já estiver travada, retorna `409 Conflict`.<br>- **Modo `final`**: faz upsert com `is_locked = False` (permite alterar antes de finalizar) e retorna `{ question_id, selected_option, is_locked: false }` (sem vazar gabarito). |
 | `POST` | `/attempts/{attempt_id}/finish` | Finaliza a tentativa (`status = 'completed'`), trava todas as respostas e retorna o relatório consolidado: `{ total_questions, answered_count, correct_count, wrong_count, unanswered_count, accuracy_percent, details: [{ question_id, number, selected_option, correct_option, is_correct }] }`. |
+
+---
+
+### 5.4 Controles de Segurança
+- **JWT**: `HS256` fixo; `exp`, `sub`, `iss` e `aud` obrigatórios. Segredo ausente ou fraco é substituído por chave aleatória.
+- **Login**: após 5 falhas por IP+e-mail (ou 30 por IP) em 5 minutos retorna `429`.
+- **Arquivos**: somente `storage/images/` é publicado em `/media/images`; o banco nunca é servido.
+- **Headers**: `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` e `Cache-Control: no-store` em `/api`.
+- **Prova em revisão**: tentativas em andamento retornam `409` (leitura, resposta e finalização) enquanto a prova estiver em `draft`; relatórios exigem gabarito completo.
+- **Riscos aceitos no MVP local** (tratar antes de publicar na internet): senhas de seed conhecidas; imagens de provas sem autenticação; token em `localStorage`; rate limit por processo; relatório recalculado se o gabarito for alterado depois.
 
 ---
 
@@ -292,16 +313,20 @@ Imagens estáticas: `http://localhost:8000/media/images/{exam_id}/{filename}`
 
 ---
 
-## 7. Plano de Implementação por Sprints
+## 7. Plano de Implementação por Sprints (Status do MVP: Concluído)
 
-> O desenvolvimento segue entregas incrementais definidas pelos Product Owners a cada sprint.
+> Todas as histórias do escopo do MVP (`PB01` a `PB09`) encontram-se implementadas e validadas por testes automatizados (`pytest` + build TypeScript/Vite).
 
-- **Sprint 1 (Atual) — Autenticação e Controle de Acesso (`PB01`, `PB02`)**:
+- **Sprint 1 (Concluída) — Autenticação e Controle de Acesso (`PB01`, `PB02`)**:
   - Tela de login única alinhada ao Material Design 3 (branco e azul).
-  - Autenticação de Administrador (`PB01`) com seed pré-cadastrado, JWT, proteção de rotas administrativas (RBAC) e redirecionamento para `/admin`.
-  - Autenticação de Aluno (`PB02`) com seed pré-cadastrado, acesso restrito ao perfil de aluno (bloqueio de rotas administrativas) e redirecionamento para `/exams`.
-  - Tratamento de credenciais inválidas e cobertura com testes automatizados (`pytest`).
-- **Sprints Futuras (conforme priorização dos POs)**:
-  - Upload de PDF com validação de camada de texto (`PB03`) e extração automática de enunciados, alternativas e imagens (`PB04`), validada contra os PDFs de `docs/exemplo_provas/`.
-  - Conferência, edição, remoção e homologação de 100% do gabarito (`PB05`).
-  - Listagem de simulados liberados (`PB06`), resolução sequencial/em bloco (`PB07`) e modos de correção imediata/ao final (`PB08`, `PB09`).
+  - Autenticação de Administrador (`PB01`) e Aluno (`PB02`) com seed idempotente, JWT, guarda de rotas por perfil (RBAC) e redirecionamento automático (`/admin` e `/exams`).
+  - Tratamento de credenciais inválidas e suíte `test_auth.py`.
+- **Sprint 2 (Concluída) — Upload, Extração e Homologação de Provas (`PB03`, `PB04`, `PB05`)**:
+  - Upload de PDF com limite de tamanho e validação de camada de texto selecionável (`PB03`).
+  - Extração automática em `< 5s` de enunciados formatados em Markdown, alternativas `A`–`E`, imagens raster e diagramas/tabelas vetoriais com acurácia `>= 95%` validada contra os PDFs reais em `docs/exemplo_provas/` (`PB04`).
+  - Painel de revisão (`AdminHomePage.tsx` e `AdminExamReviewPage.tsx`) com edição de metadados, edição de texto/alternativas, exclusão de questões/imagens, cadastro/limpeza de gabarito, liberação condicionada a 100% de homologação e retorno automático para rascunho em edições pendentes (`PB05`).
+- **Sprint 3 (Concluída) — Simulados do Aluno e Modos de Correção (`PB06`, `PB07`, `PB08`, `PB09`)**:
+  - Listagem apenas de provas liberadas (`StudentHomePage.tsx`) e permissão de pré-visualização/teste também pelo administrador (`PB06`).
+  - Resolução de simulados (`ExamAttemptPage.tsx`) com alternância instantânea entre navegação **Sequencial (1 por vez)** e **Em Bloco (todas na tela)** + mapa numerado de questões (`PB07`).
+  - **Modo de Correção Imediata (`PB08`)**: confirmação questão a questão com travamento (`409 Conflict` em tentativa de alteração), sem vazamento prévio de gabarito das demais questões e feedback imediato.
+  - **Modo de Correção ao Final (`PB09`)**: salvamento automático com alteração livre até o encerramento e relatório consolidado (`AttemptResultPage.tsx`) com total de acertos, erros, questões em branco, percentual de aproveitamento e revisão questão a questão.

@@ -124,7 +124,7 @@ def create_exam_from_upload(
 ) -> ExamUploadResponse:
     if not filename.lower().endswith(".pdf"):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Apenas arquivos no formato PDF (.pdf) são aceitos.",
         )
 
@@ -132,7 +132,7 @@ def create_exam_from_upload(
         extraction = extract_exam_from_pdf(pdf_bytes)
     except InvalidPDFError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
 
@@ -227,6 +227,8 @@ def update_question(db: Session, question_id: int, payload: AdminQuestionUpdate)
     has_warnings, warning_message = _evaluate_question_warnings(question)
     question.has_warnings = has_warnings
     question.warning_message = warning_message
+    if has_warnings and question.exam.status == ExamStatus.PUBLISHED:
+        question.exam.status = ExamStatus.DRAFT
     question.updated_at = datetime.now(timezone.utc)
     question.exam.updated_at = datetime.now(timezone.utc)
 
@@ -281,7 +283,7 @@ def publish_exam(db: Session, exam_id: int) -> AdminExamSummary:
     exam = get_exam_or_404(db, exam_id)
     if not exam.questions:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Não é possível liberar uma prova sem questões.",
         )
 
@@ -290,7 +292,7 @@ def publish_exam(db: Session, exam_id: int) -> AdminExamSummary:
         nums = ", ".join(str(n) for n in missing_key[:10])
         suffix = "..." if len(missing_key) > 10 else ""
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
                 f"Todas as questões precisam ter gabarito homologado antes da liberação. "
                 f"Pendentes ({len(missing_key)}): {nums}{suffix}."
@@ -312,8 +314,16 @@ def publish_exam(db: Session, exam_id: int) -> AdminExamSummary:
     if incomplete_text:
         nums = ", ".join(str(n) for n in incomplete_text[:10])
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Existem questões com enunciado ou alternativas vazias: {nums}.",
+        )
+
+    flagged = [q.number for q in exam.questions if q.has_warnings]
+    if flagged:
+        nums = ", ".join(str(n) for n in flagged[:10])
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Existem questões com avisos de extração pendentes de revisão: {nums}.",
         )
 
     exam.status = ExamStatus.PUBLISHED

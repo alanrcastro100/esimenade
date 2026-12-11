@@ -4,6 +4,8 @@ import { ProtectedRoute } from "./components/ProtectedRoute";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { AdminExamReviewPage } from "./pages/AdminExamReviewPage";
 import { AdminHomePage } from "./pages/AdminHomePage";
+import { AttemptResultPage } from "./pages/AttemptResultPage";
+import { ExamAttemptPage } from "./pages/ExamAttemptPage";
 import { LoginPage } from "./pages/LoginPage";
 import { StudentHomePage } from "./pages/StudentHomePage";
 
@@ -24,7 +26,7 @@ export function App() {
           <Route
             path="/admin"
             element={
-              <ProtectedRoute allowedRole="admin">
+              <ProtectedRoute allowedRoles={["admin"]}>
                 <AdminHomePage />
               </ProtectedRoute>
             }
@@ -32,7 +34,7 @@ export function App() {
           <Route
             path="/admin/exams/:examId/review"
             element={
-              <ProtectedRoute allowedRole="admin">
+              <ProtectedRoute allowedRoles={["admin"]}>
                 <AdminExamReviewPage />
               </ProtectedRoute>
             }
@@ -40,8 +42,24 @@ export function App() {
           <Route
             path="/exams"
             element={
-              <ProtectedRoute allowedRole="student">
+              <ProtectedRoute allowedRoles={["student", "admin"]}>
                 <StudentHomePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/exams/:examId/attempt/:attemptId"
+            element={
+              <ProtectedRoute allowedRoles={["student", "admin"]}>
+                <ExamAttemptPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/attempts/:attemptId/result"
+            element={
+              <ProtectedRoute allowedRoles={["student", "admin"]}>
+                <AttemptResultPage />
               </ProtectedRoute>
             }
           />

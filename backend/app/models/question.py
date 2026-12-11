@@ -7,6 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
 if TYPE_CHECKING:
+    from app.models.attempt import AttemptAnswer
     from app.models.exam import Exam
 
 
@@ -43,7 +44,14 @@ class Question(Base):
         "QuestionImage",
         back_populates="question",
         cascade="all, delete-orphan",
+        passive_deletes=True,
         order_by="QuestionImage.display_order",
+    )
+    attempt_answers: Mapped[list["AttemptAnswer"]] = relationship(
+        "AttemptAnswer",
+        back_populates="question",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
 
 
